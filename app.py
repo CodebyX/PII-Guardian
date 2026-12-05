@@ -10,8 +10,6 @@ import xml.etree.ElementTree as ET
 
 BASE = Path(__file__).resolve().parent
 STATIC = BASE / "static"
-AUDIT_FILE = BASE / "data" / "audit_log.jsonl"
-AUDIT_FILE.parent.mkdir(exist_ok=True)
 
 RULES = [
     ("EMAIL", "Email address", re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")),
@@ -188,15 +186,6 @@ def scan_uploaded_file(filename: str, data: bytes, destination: str, purpose: st
     score, level, factors = assess(matches, destination, purpose)
     action, reason = decide(matches, destination, level)
     request_id = str(uuid.uuid4())[:8]
-    event = {
-        "timestamp": datetime.now(timezone.utc).isoformat(), "request_id": request_id,
-        "scan_type": "FILE", "file_type": Path(filename).suffix.lower().lstrip("."),
-        "destination": destination, "action": action, "risk_level": level,
-        "risk_score": score, "categories": sorted({m["rule_id"] for m in matches}),
-        "detection_count": len(matches), "reason": reason
-    }
-    with AUDIT_FILE.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(event) + "\n")
     return {
         "request_id": request_id, "file_type": Path(filename).suffix.lower().lstrip("."),
         "status": action, "action": action, "reason": reason,
@@ -228,16 +217,7 @@ def inspect(payload):
         "detection_count": len(matches), "safe_content": safe_content,
         "destination": destination, "purpose": purpose
     }
-    # Privacy-preserving audit: never store raw submitted content or matched values.
-    event = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "request_id": request_id, "destination": destination,
-        "action": action, "risk_level": level, "risk_score": score,
-        "categories": sorted({m["rule_id"] for m in matches}),
-        "detection_count": len(matches), "reason": reason
-    }
-    with AUDIT_FILE.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(event) + "\n")
+    # Scan metadata is retained in the browser only; no shared server audit endpoint.
     return response
 
 class Handler(BaseHTTPRequestHandler):
@@ -256,13 +236,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
         elif path == "/api/health":
             self._send(200, json.dumps({"status":"ok","app":"PII Guardian"}))
-        elif path == "/api/audit":
-            events = []
-            if AUDIT_FILE.exists():
-                for line in AUDIT_FILE.read_text(encoding="utf-8").splitlines()[-50:]:
-                    try: events.append(json.loads(line))
-                    except json.JSONDecodeError: pass
-            self._send(200, json.dumps({"events": events}))
         else:
             self._send(404, json.dumps({"error":"Not found"}))
 
